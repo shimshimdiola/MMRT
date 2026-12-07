@@ -1,0 +1,297 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Grid Locator 1:50,000</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.css">
+<style>
+  :root{--bg:#1b2019;--panel:#242a21;--line:#3a4336;--text:#e6e8da;--muted:#98a08a;--accent:#ff6a1a;--ok:#9ccc65;
+    --mono:Consolas,"SF Mono",Menlo,monospace;--sans:Bahnschrift,"Segoe UI",Arial,sans-serif}
+  *{box-sizing:border-box}
+  html,body{height:100%;margin:0;background:var(--bg);color:var(--text);font:14px/1.45 var(--sans)}
+  .app{display:grid;grid-template-columns:340px 1fr;height:100%}
+  aside{background:var(--panel);border-right:1px solid var(--line);padding:18px;overflow:auto}
+  h1{font-size:20px;margin:0 0 2px} .sub{color:var(--muted);margin:0 0 12px}
+  section{border-top:1px solid var(--line);padding:12px 0}
+  h2{font-size:14px;margin:0 0 8px;color:var(--accent)}
+  p.hint{color:var(--muted);margin:0 0 8px;font-size:13px}
+  textarea{margin-bottom:8px;resize:vertical}
+  input[type=text],select,textarea{width:100%;background:#151a13;border:1px solid var(--line);color:var(--text);padding:8px 10px;border-radius:4px;font:15px var(--mono)}
+  button{background:#313a2d;color:var(--text);border:1px solid var(--line);padding:8px 12px;border-radius:4px;font:inherit;cursor:pointer}
+  button:hover{background:#3b4636}
+  button.primary,button.on{background:var(--accent);border-color:var(--accent);color:#1b1006;font-weight:700}
+  .row{display:flex;gap:8px;align-items:center;margin-bottom:8px}
+  .row>*{flex:1} .row button{flex:none}
+  .status{font-family:var(--mono);font-size:13px;color:var(--muted)}
+  .result{background:#151a13;border:1px solid var(--line);border-radius:4px;padding:10px 12px;font:13px var(--mono);min-height:84px;white-space:pre-line}
+  .result .big{font-size:20px;color:var(--accent);display:block;margin-bottom:4px}
+  #map{height:100%;background:#0f130e}
+  #map.placing{cursor:crosshair}
+  #bar{position:absolute;left:340px;right:0;bottom:0;z-index:1000;background:rgba(21,26,19,.92);padding:5px 14px;font:13px var(--mono);color:var(--muted);display:flex;justify-content:space-between}
+  .lbl{font:700 11px var(--mono);color:#b71c1c;text-shadow:0 0 3px #fff,0 0 3px #fff;white-space:nowrap}
+  main{position:relative;min-width:0;height:100%;min-height:300px}
+  @media(max-width:760px){.app{grid-template-columns:1fr;grid-template-rows:auto 65vh}#bar{left:0}}
+</style>
+</head>
+<body>
+<div class="app">
+  <aside>
+    <h1>Grid Locator</h1>
+    <p class="sub">Real map, fixed 1:50,000 sheet, 2 mm (100 m) grid.</p>
+
+    <section>
+      <h2>1. Find the area</h2>
+      <div class="row"><input id="search" type="text" placeholder="place name"><button id="sbtn">Search</button></div>
+    </section>
+
+    <section>
+      <h2>2. Pick your sheet (1:50,000)</h2>
+      <p class="hint">Choose the paper size, press Place sheet, then click the map where you want the centre. Click again to move it.</p>
+      <div class="row">
+        <select id="paper"><option value="297,210">A4</option><option value="420,297">A3</option><option value="594,420">A2</option></select>
+        <select id="orient"><option value="l">Landscape</option><option value="p">Portrait</option></select>
+      </div>
+      <div class="row"><button id="place" class="primary">Place sheet</button><button id="true50">True 1:50,000 on screen</button></div>
+      <div class="status" id="sheetInfo">No sheet placed</div>
+    </section>
+
+    <section>
+      <h2>3. Find a location</h2>
+      <p class="hint">6 digits (100 m) or 8 digits (10 m). Easting first. Clicking the map also reads a grid.</p>
+      <div class="row"><input id="q" type="text" placeholder="123 456  or  1234 5678" autocomplete="off"><button id="go" class="primary">Locate</button></div>
+      <div class="result" id="result">Place a sheet, then enter a grid reference or click the map.</div>
+    </section>
+
+    <section>
+      <h2>4. Plotting tools</h2>
+      <select id="tool" style="margin-bottom:8px">
+        <option value="polar">Polar plot</option>
+        <option value="inter">Intersection</option>
+        <option value="resec">Resection</option>
+        <option value="mres">Modified resection</option>
+      </select>
+      <div class="row">
+        <select id="unit"><option value="d">Degrees</option><option value="m">Mils</option></select>
+        <input id="gm" type="text" placeholder="G-M angle, e.g. +1.5">
+      </div>
+      <p class="hint">G-M angle: + if magnetic north is east of grid north, - if west. Same unit as above. Azimuths you type are magnetic.</p>
+      <textarea id="pts" rows="4"></textarea>
+      <p class="hint" id="toolHint"></p>
+      <div class="row"><button id="plot" class="primary">Plot</button><button id="clr">Clear</button></div>
+      <div class="result" id="navResult">Place a sheet first, then enter your data.</div>
+    </section>
+  </aside>
+  <main><div id="map"></div><div id="bar"><span id="cursor">Cursor: -</span><span id="scale"></span></div></main>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/proj4js/2.9.2/proj4.js"></script>
+<script>
+(() => {
+  const $ = id => document.getElementById(id);
+  const SCALE = 50000, CELL = 100;            // 2 mm on paper at 1:50,000 = 100 m on the ground
+  const map = L.map('map', { zoomSnap: 0, zoomDelta: 0.5 }).setView([14.65, 121.05], 12);
+  const osm = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '&copy; OpenStreetMap' });
+  const topo = L.tileLayer('https://tile.opentopomap.org/{z}/{x}/{y}.png', { maxZoom: 17, attribution: '&copy; OpenTopoMap' });
+  const sat = L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', { maxZoom: 19, attribution: 'Esri' });
+  osm.addTo(map);
+  L.control.layers({ 'Street': osm, 'Topographic': topo, 'Satellite': sat }).addTo(map);
+  const layer = L.layerGroup().addTo(map);
+
+  // ---- UTM via proj4 ----
+  const def = (z, north) => `+proj=utm +zone=${z} ${north ? '' : '+south '}+datum=WGS84 +units=m +no_defs`;
+  const zoneOf = lon => Math.min(60, Math.max(1, Math.floor((lon + 180) / 6) + 1));
+  const toUTM = (ll, z, n) => proj4('EPSG:4326', def(z, n), [ll.lng, ll.lat]);
+  const toLL = (E, N, z, n) => { const p = proj4(def(z, n), 'EPSG:4326', [E, N]); return L.latLng(p[1], p[0]); };
+
+  let sheet = null, marker = null, placing = false;
+  const pad = (v, n) => String(Math.floor(v) % Math.pow(10, n)).padStart(n, '0');
+  const fmt = (E, N, d) => { const k = Math.pow(10, 5 - d); return pad(E / k, d) + ' ' + pad(N / k, d); };
+
+  function parseGrid(str) {
+    let p = str.trim().split(/[\s,\/]+/).filter(Boolean);
+    if (p.length === 1 && p[0].length % 2 === 0) { const h = p[0].length / 2; p = [p[0].slice(0, h), p[0].slice(h)]; }
+    if (p.length !== 2 || p[0].length !== p[1].length || !p.every(s => /^\d+$/.test(s))) return null;
+    const n = p[0].length; if (n < 2 || n > 5) return null;
+    const res = Math.pow(10, 5 - n);
+    return { E: +p[0] * res, N: +p[1] * res, res };
+  }
+
+  // ---- sheet + grid ----
+  function placeSheet(ll) {
+    let [wmm, hmm] = $('paper').value.split(',').map(Number);
+    if ($('orient').value === 'p') [wmm, hmm] = [hmm, wmm];
+    const z = zoneOf(ll.lng), north = ll.lat >= 0, [E, N] = toUTM(ll, z, north);
+    const cols = Math.floor(wmm / 2), rows = Math.floor(hmm / 2);          // one cell per 2 mm
+    sheet = { z, north, cols, rows, wmm, hmm,
+      E0: Math.round((E - cols * CELL / 2) / CELL) * CELL, N0: Math.round((N - rows * CELL / 2) / CELL) * CELL };
+    $('sheetInfo').textContent = `Zone ${z}${north ? 'N' : 'S'} | ${cols * 2} x ${rows * 2} mm | ${(cols * .1).toFixed(1)} x ${(rows * .1).toFixed(1)} km`;
+    if (marker) marker = null;
+    drawSheet();
+  }
+
+  function drawSheet() {
+    layer.clear?.call(layer); layer.clearLayers();
+    if (!sheet) return;
+    const { z, north, cols, rows, E0, N0 } = sheet, E1 = E0 + cols * CELL, N1 = N0 + rows * CELL;
+    const P = (E, N) => toLL(E, N, z, north);
+    const mpp = 156543.03 * Math.cos(map.getCenter().lat * Math.PI / 180) / Math.pow(2, map.getZoom());
+    const fine = CELL / mpp >= 4;                                             // hide 100 m lines when too dense
+    const thin = [], thick = [];
+    for (let i = 0; i <= cols; i++) { const E = E0 + i * CELL, km = E % 1000 === 0; if (km) thick.push([P(E, N0), P(E, N1)]); else if (fine) thin.push([P(E, N0), P(E, N1)]); }
+    for (let j = 0; j <= rows; j++) { const N = N0 + j * CELL, km = N % 1000 === 0; if (km) thick.push([P(E0, N), P(E1, N)]); else if (fine) thin.push([P(E0, N), P(E1, N)]); }
+    L.polyline(thin, { color: '#e53935', weight: 0.6, opacity: 0.7, interactive: false }).addTo(layer);
+    L.polyline(thick, { color: '#c62828', weight: 1.6, opacity: 0.9, interactive: false }).addTo(layer);
+    L.polygon([P(E0, N0), P(E1, N0), P(E1, N1), P(E0, N1)], { color: '#000', weight: 2, fill: false, interactive: false }).addTo(layer);
+    const lab = (ll, t, a) => L.marker(ll, { interactive: false, icon: L.divIcon({ className: '', html: `<div class="lbl">${t}</div>`, iconAnchor: a }) }).addTo(layer);
+    for (let E = Math.ceil(E0 / 1000) * 1000; E <= E1; E += 1000) lab(P(E, N0), pad(E / 1000, 2), [8, -2]);
+    for (let N = Math.ceil(N0 / 1000) * 1000; N <= N1; N += 1000) lab(P(E0, N), pad(N / 1000, 2), [-2, 6]);
+    if (marker) drawMarker();
+  }
+
+  function drawMarker() {
+    const { E, N, res } = marker, { z, north } = sheet;
+    L.polygon([[E, N], [E + res, N], [E + res, N + res], [E, N + res]].map(c => toLL(c[0], c[1], z, north)),
+      { color: '#ff6a1a', weight: 2, fillOpacity: 0.3, interactive: false }).addTo(layer);
+  }
+
+  // ---- reading / locating ----
+  const inSheet = (E, N) => sheet && E >= sheet.E0 && E <= sheet.E0 + sheet.cols * CELL && N >= sheet.N0 && N <= sheet.N0 + sheet.rows * CELL;
+  function show(E, N, res, extra) {
+    $('result').innerHTML = `<span class="big">${res <= 10 ? fmt(E, N, 4) : fmt(E, N, 3)}</span>6-digit  ${fmt(E, N, 3)}\n8-digit  ${fmt(E, N, 4)}\nUTM ${sheet.z}${sheet.north ? 'N' : 'S'}  E ${Math.round(E)}  N ${Math.round(N)}` + (extra ? '\n' + extra : '');
+  }
+
+  function locate() {
+    if (!sheet) return alert('Place a sheet first (step 2).');
+    const g = parseGrid($('q').value);
+    if (!g) { $('result').textContent = 'Enter equal digits for easting and northing, e.g. 123 456 or 1234 5678.'; return; }
+    let hit = null;
+    for (const be of [Math.floor(sheet.E0 / 1e5), Math.floor((sheet.E0 + sheet.cols * CELL) / 1e5)])
+      for (const bn of [Math.floor(sheet.N0 / 1e5), Math.floor((sheet.N0 + sheet.rows * CELL) / 1e5)]) {
+        const E = be * 1e5 + g.E, N = bn * 1e5 + g.N;
+        if (!hit && inSheet(E + g.res / 2, N + g.res / 2)) hit = { E, N, res: g.res };
+      }
+    if (!hit) { $('result').textContent = 'That grid is outside the placed sheet.'; return; }
+    marker = hit; drawSheet();
+    map.flyTo(toLL(hit.E + hit.res / 2, hit.N + hit.res / 2, sheet.z, sheet.north), Math.max(map.getZoom(), 15));
+    show(hit.E, hit.N, hit.res, `Reference is the south-west corner of the ${hit.res} m square.`);
+  }
+
+  map.on('click', e => {
+    if (placing) { placing = false; $('place').classList.add('primary'); $('place').textContent = 'Move sheet'; $('map').classList.remove('placing'); placeSheet(e.latlng); return; }
+    if (!sheet) return;
+    const [E, N] = toUTM(e.latlng, sheet.z, sheet.north);
+    if (!inSheet(E, N)) { $('result').textContent = 'Click is outside the placed sheet.'; return; }
+    marker = { E: Math.floor(E / 10) * 10, N: Math.floor(N / 10) * 10, res: 10 };
+    $('q').value = fmt(marker.E, marker.N, 4); drawSheet(); show(marker.E, marker.N, 10, 'Read from a click on the map.');
+  });
+  map.on('mousemove', e => {
+    const z = sheet ? sheet.z : zoneOf(e.latlng.lng), n = sheet ? sheet.north : e.latlng.lat >= 0, [E, N] = toUTM(e.latlng, z, n);
+    $('cursor').textContent = `Cursor: ${z}${n ? 'N' : 'S'}  ${fmt(E, N, 4)}`;
+  });
+  map.on('zoomend moveend', () => { if (sheet) drawSheet(); });
+
+  $('place').onclick = () => { placing = true; $('place').textContent = 'Click the map...'; $('map').classList.add('placing'); };
+  $('paper').onchange = $('orient').onchange = () => { if (sheet) placeSheet(toLL(sheet.E0 + sheet.cols * 50, sheet.N0 + sheet.rows * 50, sheet.z, sheet.north)); };
+  $('true50').onclick = () => {              // 1 mm on screen (96 dpi) = 50 m on ground
+    const mpp = SCALE / 1000 / (96 / 25.4) * 1000 / 1000 * 1;                   // 13.229 m per px
+    map.setZoom(Math.log2(156543.03 * Math.cos(map.getCenter().lat * Math.PI / 180) / mpp));
+    $('scale').textContent = 'Screen set to ~1:50,000 (assumes 96 dpi)';
+  };
+  async function search() {
+    const q = $('search').value.trim(); if (!q) return;
+    try {
+      const r = await (await fetch('https://nominatim.openstreetmap.org/search?format=json&limit=1&q=' + encodeURIComponent(q))).json();
+      if (r[0]) map.setView([+r[0].lat, +r[0].lon], 14); else alert('Place not found.');
+    } catch { alert('Search failed (needs internet).'); }
+  }
+  $('sbtn').onclick = search; $('search').onkeydown = e => { if (e.key === 'Enter') search(); };
+  // ---- plotting tools: polar, intersection, resection, modified resection ----
+  const navLayer = L.layerGroup().addTo(map);
+  const HINTS = {
+    polar: 'One line: start grid, magnetic azimuth, distance in metres.\nExample: 123 456, 45, 1500',
+    inter: 'One line per observer (2 or more): observer grid, magnetic azimuth to the object.\nExample: 123 456, 45',
+    resec: 'One line per landmark you sighted (2 or more): landmark grid, magnetic azimuth you measured TO it.\nExample: 123 456, 45',
+    mres: 'Line 1: landmark grid, azimuth you measured to it.\nLine 2: two grids on the linear feature you stand on (road, stream...).\nExample:\n123 456, 45\n120 450, 135 470'
+  };
+  const setHint = () => { $('toolHint').textContent = HINTS[$('tool').value]; $('toolHint').style.whiteSpace = 'pre-line'; };
+  $('tool').onchange = setHint; setHint();
+
+  const resolve = s => {                         // grid text -> full UTM metres (centre of the square)
+    const g = parseGrid(s); if (!g) return null;
+    const cE = sheet.E0 + sheet.cols * 50, cN = sheet.N0 + sheet.rows * 50;
+    return [g.E + Math.round((cE - g.E) / 1e5) * 1e5 + g.res / 2, g.N + Math.round((cN - g.N) / 1e5) * 1e5 + g.res / 2];
+  };
+  const solve = lines => {                       // least-squares crossing of lines {p, u}
+    let a = 0, b = 0, c = 0, r1 = 0, r2 = 0;
+    for (const { p, u } of lines) {
+      const n = [u[1], -u[0]], d = n[0] * p[0] + n[1] * p[1];
+      a += n[0] * n[0]; b += n[0] * n[1]; c += n[1] * n[1]; r1 += n[0] * d; r2 += n[1] * d;
+    }
+    const det = a * c - b * b; if (Math.abs(det) < 1e-9) return null;
+    return [(c * r1 - b * r2) / det, (a * r2 - b * r1) / det];
+  };
+
+  function plot() {
+    const out = $('navResult'), msg = t => { out.textContent = t; };
+    if (!sheet) return msg('Place a sheet first (step 2).');
+    navLayer.clearLayers();
+    const tool = $('tool').value, k = $('unit').value === 'm' ? 360 / 6400 : 1, gm = (parseFloat($('gm').value) || 0) * k;
+    const rad = v => v * Math.PI / 180, dir = deg => [Math.sin(rad(deg)), Math.cos(rad(deg))];
+    const grid = v => (((v * k + gm) % 360) + 360) % 360;       // magnetic -> grid azimuth
+    const rows = $('pts').value.split('\n').map(s => s.trim()).filter(Boolean).map(l => l.split(',').map(s => s.trim()));
+    const pts = rows.map(r => resolve(r[0]));
+    if (!rows.length || pts.some(p => !p)) return msg('Could not read a grid on one of the lines.');
+    const num = (r, i) => { const v = parseFloat(r[i]); return isNaN(v) ? null : v; };
+    const LLp = p => toLL(p[0], p[1], sheet.z, sheet.north);
+    let lines = [], res, drawFrom = pts, note = '';
+
+    if (tool === 'polar') {
+      const az = num(rows[0], 1), d = num(rows[0], 2);
+      if (az === null || d === null) return msg('Polar needs: grid, azimuth, distance.');
+      const u = dir(grid(az)); res = [pts[0][0] + u[0] * d, pts[0][1] + u[1] * d];
+      note = `Grid azimuth ${grid(az).toFixed(1)} deg, distance ${d} m`;
+    } else if (tool === 'inter' || tool === 'resec') {
+      if (rows.length < 2) return msg('Need at least 2 lines.');
+      for (let i = 0; i < rows.length; i++) {
+        const az = num(rows[i], 1); if (az === null) return msg(`Line ${i + 1} has no azimuth.`);
+        lines.push({ p: pts[i], u: dir(grid(az) + (tool === 'resec' ? 180 : 0)), ray: true });
+      }
+      res = solve(lines);
+    } else {
+      if (rows.length !== 2) return msg('Modified resection needs exactly 2 lines.');
+      const az = num(rows[0], 1), B = rows[1][1] ? resolve(rows[1][1]) : null;
+      if (az === null || !B) return msg('Line 1: grid, azimuth. Line 2: grid A, grid B.');
+      const A = pts[1], len = Math.hypot(B[0] - A[0], B[1] - A[1]);
+      if (!len) return msg('The two feature points are the same.');
+      lines = [{ p: pts[0], u: dir(grid(az) + 180), ray: true }, { p: A, u: [(B[0] - A[0]) / len, (B[1] - A[1]) / len], ray: false }];
+      res = solve(lines); drawFrom = [pts[0]];
+      L.polyline([LLp(A), LLp(B)], { color: '#2e7d32', weight: 3, interactive: false }).addTo(navLayer);
+    }
+    if (!res) return msg('The lines are parallel, so there is no crossing. Check your azimuths.');
+
+    if (lines.length) {
+      const miss = Math.max(...lines.map(({ p, u }) => Math.abs(u[1] * (res[0] - p[0]) - u[0] * (res[1] - p[1]))));
+      const behind = lines.some(l => l.ray && ((res[0] - l.p[0]) * l.u[0] + (res[1] - l.p[1]) * l.u[1]) < 0);
+      note = lines.length > 2 ? `Largest miss from a line: ${miss.toFixed(0)} m (size of error triangle)` : '';
+      if (behind) note += (note ? '\n' : '') + 'Warning: crossing is behind a sighting. Check azimuths.';
+    }
+    drawFrom.forEach((p, i) => {
+      L.circleMarker(LLp(p), { radius: 5, color: '#0d47a1', fillOpacity: 1 }).bindTooltip(String(i + 1), { permanent: true, direction: 'top' }).addTo(navLayer);
+      L.polyline([LLp(p), LLp(res)], { color: '#1565c0', weight: 2, dashArray: '6 4', interactive: false }).addTo(navLayer);
+    });
+    L.circleMarker(LLp(res), { radius: 8, color: '#ff6a1a', fillColor: '#ff6a1a', fillOpacity: 0.6 }).addTo(navLayer);
+    map.fitBounds(L.latLngBounds([...drawFrom, res].map(LLp)).pad(0.5));
+    const ok = inSheet(res[0], res[1]);
+    out.innerHTML = `<span class="big">${fmt(res[0], res[1], 4)}</span>6-digit  ${fmt(res[0], res[1], 3)}\nUTM ${sheet.z}${sheet.north ? 'N' : 'S'}  E ${Math.round(res[0])}  N ${Math.round(res[1])}` +
+      (note ? '\n' + note : '') + (ok ? '' : '\nResult is outside the placed sheet.');
+  }
+  $('plot').onclick = plot;
+  $('clr').onclick = () => { navLayer.clearLayers(); $('navResult').textContent = 'Cleared.'; };
+
+  $('go').onclick = locate; $('q').onkeydown = e => { if (e.key === 'Enter') locate(); };
+})();
+</script>
+</body>
+</html>

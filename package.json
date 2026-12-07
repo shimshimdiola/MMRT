@@ -1,0 +1,8 @@
+{
+  "name": "grid-locator",
+  "version": "1.0.0",
+  "description": "Plot military grid coordinates (100 m / 10 m) on your own map image",
+  "main": "server.js",
+  "scripts": { "start": "node server.js" },
+  "engines": { "node": ">=16" }
+}
