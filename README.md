@@ -1,4 +1,4 @@
-# Grid Locator
+# Military Map Reading Tool (MMRT)
 
 A live-map tool for military grid work at **1:50,000**. Pick an area on a real map, get a
 2 mm (100 m) grid over it, find or read grid references, and plot map-and-compass
